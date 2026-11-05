@@ -25,6 +25,7 @@ class Settings:
     long_poll_s: float
     engine: str
     batch_size: int
+    second_model_id: str
 
 
 def _secret(data_dir: Path, env: Mapping[str, str]) -> str:
@@ -53,7 +54,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         connector_secret=_secret(data_dir, env),
         model_id=env.get("WHISPER_MODEL", "openai/whisper-large-v3-turbo"),
         language=env.get("WHISPER_LANGUAGE", "en"),
-        min_free_vram_gb=float(env.get("MIN_FREE_VRAM_GB", "4")),
+        min_free_vram_gb=float(env.get("MIN_FREE_VRAM_GB", "8")),
         retention_days=int(env.get("RETENTION_DAYS", "30")),
         max_upload_bytes=int(env.get("MAX_UPLOAD_BYTES", str(2 * 1024**3))),
         part_chars=int(env.get("PART_CHARS", "25000")),
@@ -61,6 +62,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         long_poll_s=float(env.get("LONG_POLL_S", "100")),
         engine=env.get("ENGINE", "whisper"),
         batch_size=int(env.get("WHISPER_BATCH", "8")),
+        second_model_id=env.get("WHISPER_SECOND_MODEL", "openai/whisper-large-v3").strip(),
     )
 
 

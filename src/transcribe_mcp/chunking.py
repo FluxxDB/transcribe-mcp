@@ -74,6 +74,19 @@ def choose(candidates: Iterable[T], text_of: Callable[[T], str] = lambda c: c) -
     return max(pool, key=lambda c: len(_norm_words(text_of(c))))
 
 
+def pick(candidates: Iterable[T], text_of: Callable[[T], str] = lambda c: c, margin: int = 3) -> T:  # type: ignore[assignment,return-value]
+    """Choose between decodes of the same chunk. The first is preferred (main model, slide hints);
+    another clean decode wins only if it has at least `margin` more words, i.e. the first dropped a
+    phrase rather than an "um" or a repeated word."""
+    cands = list(candidates)
+    first = cands[0]
+    best = choose(cands, text_of)
+    if looks_looped(text_of(first)):
+        return best
+    gain = len(_norm_words(text_of(best))) - len(_norm_words(text_of(first)))
+    return best if gain >= margin else first
+
+
 def offsets_to_segments(offsets: list[dict], text: str, c0: float, c1: float) -> list[Segment]:
     """Turn Whisper's chunk-relative timestamps into absolute segments inside [c0, c1]."""
     if not offsets:

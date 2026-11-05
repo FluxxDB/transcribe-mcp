@@ -2,9 +2,10 @@
 
 Measured on the RX 7900 GRE with an hour of two-person podcast audio (see README): large-v3-turbo
 in this mode ran about 70x real time in 2.3 GB of VRAM, with no repetition loops and no long
-stretches dropped. Each chunk is checked afterwards; a chunk that loops or has far fewer words
-than its speech should produce is decoded again, and one that still looks thin gets a visible
-[unclear] marker so Claude and the reader know.
+stretches dropped. A single pass still drops an occasional short phrase, and a different model
+drops different ones, so every chunk is also decoded by a second model (large-v3) and the version
+that kept more words wins. A chunk that still loops or has far fewer words than its speech should
+produce is decoded again, and one that still looks thin gets a visible [unclear] marker.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Callable
 import numpy as np
 
 from .audio import SAMPLE_RATE
-from .chunking import choose, looks_looped, offsets_to_segments, plan_chunks, speech_seconds, too_few_words
+from .chunking import choose, looks_looped, offsets_to_segments, pick, plan_chunks, speech_seconds, too_few_words
 from .config import Settings
 from .coverage import _norm_words
 from .models import Segment
@@ -58,35 +59,43 @@ class WhisperEngine:
         if free_gb < settings.min_free_vram_gb:
             _exit(f"Not enough free GPU memory ({free_gb:.1f} GB free). Stop vLLM "
                   "(`cd ~/Projects/vllm-serve && docker compose down`) and start again.")
-        from transformers import WhisperForConditionalGeneration, WhisperProcessor
-
         t0 = time.time()
-        log.info("loading %s on %s", settings.model_id, torch.cuda.get_device_name(0))
-        self.model = WhisperForConditionalGeneration.from_pretrained(
-            settings.model_id, dtype=torch.float16, attn_implementation="sdpa"
-        ).to("cuda").eval()
-        self.proc = WhisperProcessor.from_pretrained(settings.model_id)
+        log.info("GPU: %s, %.1f GB free", torch.cuda.get_device_name(0), free_gb)
+        ids = [settings.model_id] + ([settings.second_model_id] if settings.second_model_id else [])
+        self.models = [self._load(m) for m in ids]
         self.language = settings.language
         self.batch = max(1, settings.batch_size)
-        self._decode([np.zeros(SAMPLE_RATE, np.float32)], "")  # warm-up: first kernels compile here
-        log.info("model ready in %.1f s", time.time() - t0)
+        for i in range(len(self.models)):  # warm-up: first kernels compile here
+            self._decode(i, [np.zeros(SAMPLE_RATE, np.float32)], "")
+        log.info("models ready in %.1f s: %s", time.time() - t0, ", ".join(ids))
+
+    def _load(self, model_id: str):
+        from transformers import WhisperForConditionalGeneration, WhisperProcessor
+
+        torch = self.torch
+        model = WhisperForConditionalGeneration.from_pretrained(
+            model_id, dtype=torch.float16, attn_implementation="sdpa"
+        ).to("cuda").eval()
+        return model, WhisperProcessor.from_pretrained(model_id)
 
     # ---- decoding --------------------------------------------------------
 
-    def _decode(self, pieces: list[np.ndarray], prompt: str, temperature: float | None = None) -> list[_Decoded]:
+    def _decode(self, which: int, pieces: list[np.ndarray], prompt: str,
+                temperature: float | None = None) -> list[_Decoded]:
         torch = self.torch
-        feats = self.proc.feature_extractor(pieces, sampling_rate=SAMPLE_RATE, return_tensors="pt")
+        model, proc = self.models[which]
+        feats = proc.feature_extractor(pieces, sampling_rate=SAMPLE_RATE, return_tensors="pt")
         kw: dict = dict(language=self.language, task="transcribe", return_timestamps=True)
         if prompt:
-            kw["prompt_ids"] = torch.tensor(self.proc.get_prompt_ids(prompt)).to("cuda")
+            kw["prompt_ids"] = torch.tensor(proc.get_prompt_ids(prompt)).to("cuda")
         if temperature:
             kw.update(do_sample=True, temperature=temperature)
         with torch.inference_mode():
-            out = self.model.generate(feats.input_features.to("cuda", torch.float16), **kw)
+            out = model.generate(feats.input_features.to("cuda", torch.float16), **kw)
         seqs = out.sequences if hasattr(out, "sequences") else out
         res = []
         for seq in seqs:
-            d = self.proc.tokenizer.decode(seq, skip_special_tokens=True, output_offsets=True)
+            d = proc.tokenizer.decode(seq, skip_special_tokens=True, output_offsets=True)
             text, offs = (d["text"], d.get("offsets") or []) if isinstance(d, dict) else (d, [])
             if prompt:
                 text, offs = _strip_echo(text, offs, prompt)
@@ -96,7 +105,7 @@ class WhisperEngine:
     def _retry(self, piece: np.ndarray, current: _Decoded, speech_s: float) -> _Decoded:
         cands = [current]
         for t in RETRY_TEMPERATURES:
-            r = self._decode([piece], "", t)[0]
+            r = self._decode(0, [piece], "", t)[0]
             cands.append(r)
             if not looks_looped(r.text) and not too_few_words(r.text, speech_s):
                 break
@@ -108,16 +117,16 @@ class WhisperEngine:
         pieces = [audio[int(s * SAMPLE_RATE):int(e * SAMPLE_RATE)] for s, e in chunks]
         n = len(pieces)
         results: list[_Decoded] = []
+        # Each chunk is decoded several ways; the first is preferred (main model, with slide terms).
+        # Slide terms help spelling but can make Whisper drop speech, so with hints the main model
+        # also decodes without them.
+        variants = [(0, prompt)] + [(i, prompt) for i in range(1, len(self.models))]
+        if prompt:
+            variants.append((0, ""))
         for b in range(0, n, self.batch):
             batch = pieces[b:b + self.batch]
-            plain = self._decode(batch, "")
-            if prompt:
-                # Slide terms help spelling, but a prompt can also make Whisper drop speech. Keep the
-                # prompted text only where it is clean and at least as complete as the plain one.
-                prompted = self._decode(batch, prompt)
-                plain = [p if (not looks_looped(p.text) and p.words >= 0.9 * q.words) else q
-                         for p, q in zip(prompted, plain)]
-            results.extend(plain)
+            decoded = [self._decode(m, batch, p) for m, p in variants]
+            results.extend(pick(list(c), text_of=lambda d: d.text) for c in zip(*decoded))
             if progress:
                 progress(0.9 * len(results) / n)
         segments: list[Segment] = []

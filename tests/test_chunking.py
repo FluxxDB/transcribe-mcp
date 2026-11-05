@@ -81,3 +81,14 @@ def test_choose_prefers_clean_then_most_words():
     assert choose([looped, "a b c", "a b c d e"]) == "a b c d e"
     assert choose([looped]) == looped  # nothing clean: keep the best we have
     assert choose(["", "x"]) == "x"
+
+
+def test_pick_keeps_first_unless_another_has_clearly_more_words():
+    from transcribe_mcp.chunking import pick
+
+    first = "the eigen vector is two"
+    assert pick([first, "the eigenvector is is two"]) == first  # 1 more word: keep the hinted first
+    longer = "the eigen vector is two did you go get money out of the ATM"
+    assert pick([first, longer]) == longer  # the first dropped a phrase
+    assert pick(["hopefully " * 30, "a b c"]) == "a b c"  # first loops
+    assert pick(["hopefully " * 30]) == "hopefully " * 30  # nothing clean: keep what we have
