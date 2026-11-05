@@ -92,3 +92,42 @@ def test_pick_keeps_first_unless_another_has_clearly_more_words():
     assert pick([first, longer]) == longer  # the first dropped a phrase
     assert pick(["hopefully " * 30, "a b c"]) == "a b c"  # first loops
     assert pick(["hopefully " * 30]) == "hopefully " * 30  # nothing clean: keep what we have
+
+
+def test_merge_insertions_adds_phrases_only_the_other_decode_heard():
+    from transcribe_mcp.chunking import merge_insertions
+    from transcribe_mcp.models import Segment
+
+    segs = [Segment(0, 3, "It felt pretty real."), Segment(3, 6, "I don't know. I mean, it felt that way.")]
+    other = "It felt pretty real. I don't know. Did you go get money out of the ATM? I mean, it felt that way."
+    out, n = merge_insertions(segs, other)
+    assert n == 1
+    assert [s.text for s in out] == [
+        "It felt pretty real.",
+        "I don't know. Did you go get money out of the ATM? I mean, it felt that way.",
+    ]
+    assert [(s.start, s.end) for s in out] == [(0, 3), (3, 6)]
+
+
+def test_merge_insertions_ignores_short_and_different_wording():
+    from transcribe_mcp.chunking import merge_insertions
+    from transcribe_mcp.models import Segment
+
+    segs = [Segment(0, 5, "Or you can have it off-grid like people that generate this.")]
+    # different wording (a replacement, not an insertion) and a 2-word extra: both left alone
+    other = "Or you can have it off-grid. People have generators, you know."
+    out, n = merge_insertions(segs, other)
+    assert n == 0 and out[0].text == segs[0].text
+
+
+def test_merge_insertions_at_start_and_no_duplicate_repeats():
+    from transcribe_mcp.chunking import merge_insertions
+    from transcribe_mcp.models import Segment
+
+    out, n = merge_insertions([Segment(0, 2, "and that is the end.")], "So here we go, and that is the end.")
+    assert n == 1 and out[0].text == "So here we go, and that is the end."
+    # the other decode repeated a phrase the first already has right there: not added again
+    out, n = merge_insertions([Segment(0, 2, "it felt pretty real. like")],
+                              "it felt pretty real. it felt pretty real. like")
+    assert n == 0
+    assert merge_insertions([], "anything at all here") == ([], 0)

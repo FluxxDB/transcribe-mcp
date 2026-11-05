@@ -8,6 +8,7 @@ Every second of audio lands in exactly one chunk: nothing is skipped.
 
 from __future__ import annotations
 
+from difflib import SequenceMatcher
 from typing import Callable, Iterable, TypeVar
 
 from .coverage import _compression_ratio, _has_repeated_ngram, _norm_words
@@ -101,3 +102,47 @@ def offsets_to_segments(offsets: list[dict], text: str, c0: float, c1: float) ->
         end = c1 if b is None else min(max(c0 + b, c0), c1)
         segs.append(Segment(start, max(start, end), t))
     return segs
+
+
+def _key(word: str) -> str:
+    return "".join(_norm_words(word))
+
+
+def merge_insertions(segs: list[Segment], other: str, min_words: int = 3) -> tuple[list[Segment], int]:
+    """Add runs of words that another decode of the same chunk heard and these segments lack.
+
+    Only pure insertions count: where the two decodes word things differently, the segments are
+    left alone. Runs shorter than min_words (an "um", a repeated word) and runs that just repeat the
+    words right next to them are skipped. Returns the new segments and how many runs were added.
+    """
+    toks = [(k, w) for k, seg in enumerate(segs) for w in seg.text.split()]
+    if not toks:
+        return segs, 0
+    a = [_key(w) for _, w in toks]
+    raw = other.split()
+    b = [_key(w) for w in raw]
+    adds: dict[int, list[str]] = {}
+    for op, i1, _i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op != "insert":
+            continue
+        run = [k for k in b[j1:j2] if k]
+        if len(run) < min_words:
+            continue
+        before = [k for k in a[max(0, i1 - len(run)):i1] if k]
+        after = [k for k in a[i1:i1 + len(run)] if k]
+        if run in (before, after):
+            continue
+        adds[i1] = raw[j1:j2]
+    if not adds:
+        return segs, 0
+    words: list[list[str]] = [[] for _ in segs]
+    for i, (k, w) in enumerate(toks):
+        if i in adds and i > 0:
+            words[toks[i - 1][0]].extend(adds[i])  # belongs after the previous word
+        elif i in adds:
+            words[k].extend(adds[i])  # at the very start
+        words[k].append(w)
+    if len(toks) in adds:
+        words[toks[-1][0]].extend(adds[len(toks)])
+    out = [Segment(seg.start, seg.end, " ".join(ws), seg.kind) for seg, ws in zip(segs, words)]
+    return out, len(adds)

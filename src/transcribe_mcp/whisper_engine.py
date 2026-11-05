@@ -3,8 +3,9 @@
 Measured on the RX 7900 GRE with an hour of two-person podcast audio (see README): large-v3-turbo
 in this mode ran about 70x real time in 2.3 GB of VRAM, with no repetition loops and no long
 stretches dropped. A single pass still drops an occasional short phrase, and a different model
-drops different ones, so every chunk is also decoded by a second model (large-v3) and the version
-that kept more words wins. A chunk that still loops or has far fewer words than its speech should
+drops different ones, so every chunk is decoded three ways (main model, second model, main model
+with a different prompt). The most complete version is kept, and any phrase only another version
+heard is merged into it. A chunk that still loops or has far fewer words than its speech should
 produce is decoded again, and one that still looks thin gets a visible [unclear] marker.
 """
 
@@ -19,7 +20,7 @@ from typing import Callable
 import numpy as np
 
 from .audio import SAMPLE_RATE
-from .chunking import choose, looks_looped, offsets_to_segments, pick, plan_chunks, speech_seconds, too_few_words
+from .chunking import choose, looks_looped, merge_insertions, offsets_to_segments, pick, plan_chunks, speech_seconds, too_few_words
 from .config import Settings
 from .coverage import _norm_words
 from .models import Segment
@@ -120,6 +121,7 @@ class WhisperEngine:
         pieces = [audio[int(s * SAMPLE_RATE):int(e * SAMPLE_RATE)] for s, e in chunks]
         n = len(pieces)
         results: list[_Decoded] = []
+        alternatives: list[list[_Decoded]] = []
         # Each chunk is decoded several ways; the first is preferred (main model, with slide terms).
         # Slide terms help spelling but can make Whisper drop speech, so with hints the main model
         # also decodes without them.
@@ -133,24 +135,28 @@ class WhisperEngine:
                 chosen = pick(list(cands), text_of=lambda d: d.text)
                 wins[[id(c) for c in cands].index(id(chosen))] += 1
                 results.append(chosen)
+                alternatives.append([c for c in cands if c is not chosen and not looks_looped(c.text)])
             if progress:
                 progress(0.9 * len(results) / n)
         segments: list[Segment] = []
-        redone = marked = 0
+        redone = marked = added = 0
         for i, ((s, e), r) in enumerate(zip(chunks, results)):
             sp = speech_seconds(speech, s, e)
             if looks_looped(r.text) or too_few_words(r.text, sp):
                 r = self._retry(pieces[i], r, sp)
                 redone += 1
             segs = offsets_to_segments(r.offsets, r.text, offset + s, offset + e)
-            if too_few_words(r.text, sp, min_rate=MARK_BELOW_WORDS_PER_S):
+            for alt in alternatives[i]:  # phrases only another decode heard (interjections, crosstalk)
+                segs, k = merge_insertions(segs, alt.text)
+                added += k
+            if too_few_words(" ".join(x.text for x in segs), sp, min_rate=MARK_BELOW_WORDS_PER_S):
                 segs.append(Segment(offset + s, offset + e, "", "gap"))
                 marked += 1
             segments.extend(segs)
         if progress:
             progress(1.0)
-        log.info("%d chunks, %d decoded again, %d marked unclear; chunks won per decode %s: %s",
-                 n, redone, marked, [(m, bool(p)) for m, p in variants], wins)
+        log.info("%d chunks, %d decoded again, %d marked unclear, %d phrases merged in from other decodes; "
+                 "chunks won per decode %s: %s", n, redone, marked, added, [(m, bool(p)) for m, p in variants], wins)
         return segments
 
     # ---- Engine protocol -------------------------------------------------
