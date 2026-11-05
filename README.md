@@ -23,6 +23,21 @@ claude.ai chat ──(MCP over HTTPS)──► Tailscale Funnel ──► WSL: 1
    transcript comes back in parts of at most 25,000 characters.
 4. Claude corrects the misheard words and replies.
 
+## How the transcription works
+
+- The audio is cut into pieces of up to 28 s, always in a pause (found by Silero voice detection),
+  so no word is split and every second of audio is in exactly one piece.
+- Each piece is decoded three ways: Whisper large-v3-turbo, Whisper large-v3, and turbo again with
+  a different prompt (or without the slide terms, when you attached slides). The most complete
+  version is kept, and any phrase of 3+ words that only another version heard is merged in. In
+  tests, a single pass dropped an occasional interjection or short phrase; this catches most of them.
+- A piece that comes back as a repetition loop, or with far fewer words than its speech should
+  produce, is decoded again. If it still looks thin, the text gets an `[unclear 12:31–12:40]` marker.
+
+Measured on the RX 7900 GRE with a 64-minute two-person recording: **about 3 minutes** from upload
+to finished transcript, about 8 GB of GPU memory. Setting `WHISPER_SECOND_MODEL=` (empty) in
+`.env` halves the time, at the cost of an occasional dropped phrase.
+
 ## Daily use (on the PC, in WSL)
 
 ```bash
@@ -33,7 +48,7 @@ docker compose down             # when you're done; frees the GPU
 ```
 
 The GPU can't run the transcriber and your vLLM server at the same time: vLLM takes about 14 of
-the 16 GB. If vLLM is running, the transcriber refuses to start and tells you to stop it first:
+the 16 GB and the transcriber needs about 8. If vLLM is running, the transcriber refuses to start and tells you to stop it first:
 
 ```bash
 cd ~/Projects/vllm-serve && docker compose down
@@ -75,7 +90,8 @@ docker compose up -d --wait
 docker compose logs transcriber | grep -A1 "Connector URL"
 ```
 
-The first start builds the image and downloads Whisper (a few GB), so give it several minutes.
+The first start builds the image (about 11 GB, mostly PyTorch for ROCm) and downloads the two
+Whisper models (about 5 GB), so give it several minutes. Later starts take about 20 seconds.
 The log prints a URL like:
 
 ```
@@ -83,8 +99,9 @@ https://soybean-wsl.taila3fd19.ts.net/<secret>/mcp
 ```
 
 The secret is generated once and kept in `./data/secret`, so the URL never changes. Treat it like
-a password: anyone with it can use your transcriber. To change it, delete `./data/secret` (or set
-`CONNECTOR_SECRET` in `.env`) and update the connector in claude.ai.
+a password: anyone with it can use your transcriber. To change it, delete it
+(`sudo rm data/secret`: the container runs as root, like vLLM, so `data/` is owned by root) or set
+`CONNECTOR_SECRET` in `.env`, restart, and update the connector in claude.ai.
 
 ### 4. Add the connector in claude.ai
 
@@ -109,11 +126,13 @@ uv run --with "mcp>=1.29,<2" python scripts/e2e.py "<connector URL>" ~/Downloads
 
 | Variable | Default | What it does |
 |---|---|---|
-| `WHISPER_MODEL` | `openai/whisper-large-v3` | Hugging Face model id |
+| `WHISPER_MODEL` | `openai/whisper-large-v3-turbo` | Main Whisper model (Hugging Face id) |
+| `WHISPER_SECOND_MODEL` | `openai/whisper-large-v3` | Second opinion on every piece; empty to turn off |
+| `WHISPER_BATCH` | `8` | Pieces decoded at once |
 | `WHISPER_LANGUAGE` | `en` | Fixed language (auto-detection can garble a file with a quiet start) |
 | `PUBLIC_BASE_URL` | `https://soybean-wsl.taila3fd19.ts.net` | Used in upload links and the printed URL |
 | `CONNECTOR_SECRET` | random, saved in `data/secret` | The secret path segment |
-| `MIN_FREE_VRAM_GB` | `4` | Refuse to start below this much free GPU memory |
+| `MIN_FREE_VRAM_GB` | `8` | Refuse to start below this much free GPU memory |
 | `RETENTION_DAYS` | `30` | Raw transcripts are deleted after this |
 | `PART_CHARS` | `25000` | Maximum transcript characters per `get_transcript` result |
 | `HF_HOME` | `~/Projects/.huggingface` | Shared model cache (same as vLLM) |

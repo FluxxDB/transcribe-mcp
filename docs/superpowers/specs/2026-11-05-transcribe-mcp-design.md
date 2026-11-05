@@ -72,8 +72,9 @@ Whisper: So the the eigen vector of A is, um, there's two of them, right? If lam
 Claude:  So the the eigenvector of A is, um, there's two of them, right? If lambda is real.
 ```
 
-Whisper tends to drop fillers and repeats on its own. The server prompts Whisper so it keeps more
-of them, but it won't catch all of them, and Claude never adds back what Whisper didn't write.
+Whisper tends to drop fillers and repeats on its own, and Claude never adds back what Whisper
+didn't write. (A filler-heavy prompt was tested to keep more of them, but it made Whisper collapse
+whole 30 s stretches to a word or two, so it isn't used as the main decode.)
 
 ## Output (owner's decision)
 
@@ -196,10 +197,22 @@ gap markers.
 - Needing to re-paste the connector URL or reconfigure claude.ai after each restart.
 - A public endpoint anyone can use without the secret.
 
+## Engine (builder's call, from measurements on the PC)
+
+A GPU test compared Whisper modes on a 64-minute recording. Transformers' long-form modes lost
+content: sequential decoding looped and invented text, and the chunked pipeline dropped and
+invented text at its 30 s joins. Cutting the audio only inside pauses (Silero VAD, pieces of at
+most 28 s) and decoding the pieces independently in batches had no loops or long drops.
+
+The build runs PyTorch for ROCm 7.13 (AMD's pip wheels) on `python:3.12-slim`, with
+transformers in fp16. Each piece is decoded three ways (large-v3-turbo; large-v3; turbo with a
+different prompt), the most complete version is kept, and 3+-word phrases only another version
+heard are merged in. Pieces that loop or are far too short for their speech are decoded again at
+higher temperature, then marked `[unclear …]` if still thin. About 3 minutes per hour of audio.
+
 ## Left to the builder
 
-- Whisper engine, model and settings. A GPU test on the PC is running now; choose based on its
-  measurements: accuracy and coverage first, then speed.
+- Whisper engine, model and settings: see "Engine" above.
 - The exact voice activity detection method, gap thresholds, and loop detection.
 - Image choice, provided it reaches the GPU through the `/dev/dxg` bridge.
 - Code layout, test strategy, and the README for setup (Funnel command, starting, stopping,
