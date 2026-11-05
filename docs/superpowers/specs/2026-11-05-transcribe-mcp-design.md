@@ -205,10 +205,10 @@ invented text at its 30 s joins. Cutting the audio only inside pauses (Silero VA
 most 28 s) and decoding the pieces independently in batches had no loops or long drops.
 
 The build runs PyTorch for ROCm 7.13 (AMD's pip wheels) on `python:3.12-slim`, with
-transformers in fp16. Each piece is decoded three ways (large-v3-turbo; large-v3; turbo with a
-different prompt), the most complete version is kept, and 3+-word phrases only another version
+transformers in fp16. Each piece is decoded three or four ways (large-v3-turbo with the slide
+terms; large-v3; turbo with a generic prompt; turbo without slide terms when there are some), the most complete version is kept, and 3+-word phrases only another version
 heard are merged in. Pieces that loop or are far too short for their speech are decoded again at
-higher temperature, then marked `[unclear …]` if still thin. About 3 minutes per hour of audio.
+higher temperature, then marked `[unclear …]` if still thin. About 3–4 minutes per hour of audio.
 
 ## Left to the builder
 

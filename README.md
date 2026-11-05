@@ -28,14 +28,14 @@ claude.ai chat ──(MCP over HTTPS)──► Tailscale Funnel ──► WSL: 1
 - The audio is cut into pieces of up to 28 s, always in a pause (found by Silero voice detection),
   so no word is split and every second of audio is in exactly one piece.
 - Each piece is decoded three ways: Whisper large-v3-turbo, Whisper large-v3, and turbo again with
-  a different prompt (or without the slide terms, when you attached slides). The most complete
+  a generic prompt. With slide terms, a fourth: turbo without the terms. The most complete
   version is kept, and any phrase of 3+ words that only another version heard is merged in. In
   tests, a single pass dropped an occasional interjection or short phrase; this catches most of them.
 - A piece that comes back as a repetition loop, or with far fewer words than its speech should
   produce, is decoded again. If it still looks thin, the text gets an `[unclear 12:31–12:40]` marker.
 
 Measured on the RX 7900 GRE with a 64-minute two-person recording: **about 3 minutes** from upload
-to finished transcript, about 8 GB of GPU memory. Setting `WHISPER_SECOND_MODEL=` (empty) in
+to finished transcript (3.6 with slide terms), about 8 GB of GPU memory. Setting `WHISPER_SECOND_MODEL=` (empty) in
 `.env` halves the time, at the cost of an occasional dropped phrase.
 
 ## Daily use (on the PC, in WSL)
