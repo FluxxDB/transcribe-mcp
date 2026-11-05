@@ -14,8 +14,15 @@ from .config import Settings
 from .models import Segment
 
 
+Interval = tuple[float, float]
+
+
 class Engine(Protocol):
-    def transcribe(self, audio: np.ndarray, prompt: str, progress: Callable[[float], None]) -> list[Segment]: ...
+    def transcribe(
+        self, audio: np.ndarray, speech: list[Interval], prompt: str, progress: Callable[[float], None]
+    ) -> list[Segment]:
+        """Whole file. speech = voice-activity regions in seconds; prompt may be ""."""
+        ...
 
     def transcribe_window(self, audio: np.ndarray, start: float, end: float, prompt: str) -> list[Segment]: ...
 

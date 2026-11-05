@@ -5,15 +5,16 @@ Also builds the Whisper prompt (hint terms from the slides).
 
 from __future__ import annotations
 
-# Fillers in the prompt nudge Whisper to keep "um"/"uh" and repeats.
-_LEAD_IN = "Um, so, uh, the the lecture today, um, covers"
-_MAX_PROMPT_CHARS = 800
+# Only slide terms go in Whisper's prompt. A filler-laden lead-in ("Um, so, uh...") made Whisper keep
+# more fillers on test audio but also collapsed whole 30 s chunks to a word or two, so it is not used.
+_MAX_PROMPT_CHARS = 400  # ~100 tokens; the prompt shares Whisper's 448-token window with the output
 
 
 def build_prompt(hint_terms: list[str] | None) -> str:
+    """Comma-separated hint terms for Whisper, or "" when there are none."""
     terms: list[str] = []
     seen: set[str] = set()
-    length = len(_LEAD_IN)
+    length = 0
     for t in hint_terms or []:
         t = " ".join(str(t).split())
         if not t or t.lower() in seen:
@@ -23,7 +24,7 @@ def build_prompt(hint_terms: list[str] | None) -> str:
         terms.append(t)
         seen.add(t.lower())
         length += len(t) + 2
-    return f"{_LEAD_IN} {', '.join(terms)}." if terms else f"{_LEAD_IN}, uh, this."
+    return f"{', '.join(terms)}." if terms else ""
 
 
 SANDBOX_UPLOADS = "/mnt/user-data/uploads"

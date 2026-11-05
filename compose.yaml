@@ -1,0 +1,50 @@
+# transcribe-mcp: Whisper on the RX 7900 GRE (gfx1100) behind a claude.ai connector.
+#
+#   docker compose up -d --wait     # start; returns once Whisper is loaded on the GPU
+#   docker compose logs transcriber # shows the connector URL
+#   docker compose down             # stop and free the GPU
+#
+# GPU access under WSL works like ~/Projects/vllm-serve: the paravirtualized GPU (/dev/dxg),
+# Windows' DXCore library and the host's ROCDXG bridge (from ~/Projects/configs/windows/setup.sh).
+# Public HTTPS comes from Tailscale Funnel on the host (see README), which forwards to
+# 127.0.0.1:8765.
+
+name: transcribe-mcp
+
+services:
+  transcriber:
+    build: .
+    image: transcribe-mcp:local
+    devices:
+      - /dev/dxg
+    volumes:
+      - /usr/lib/wsl/lib/libdxcore.so:/usr/lib/libdxcore.so:ro
+      - /opt/rocm/lib/librocdxg.so:/usr/lib/librocdxg.so:ro
+      - /opt/rocm/share/rocdxg/dids.conf:/usr/share/rocdxg/dids.conf:ro
+      - ${HF_HOME:-${HOME}/Projects/.huggingface}:/hf
+      - ./data:/data
+    environment:
+      HSA_ENABLE_DXG_DETECTION: "1"
+      HF_HOME: /hf
+      DATA_DIR: /data
+      PORT: "8765"
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://soybean-wsl.taila3fd19.ts.net}
+      CONNECTOR_SECRET: ${CONNECTOR_SECRET:-}
+      WHISPER_MODEL: ${WHISPER_MODEL:-openai/whisper-large-v3-turbo}
+      WHISPER_LANGUAGE: ${WHISPER_LANGUAGE:-en}
+      WHISPER_BATCH: ${WHISPER_BATCH:-8}
+      MIN_FREE_VRAM_GB: ${MIN_FREE_VRAM_GB:-4}
+      RETENTION_DAYS: ${RETENTION_DAYS:-30}
+      PART_CHARS: ${PART_CHARS:-25000}
+    group_add:
+      - video
+    ipc: host
+    ports:
+      - "127.0.0.1:8765:8765"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import json,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)); assert d['model_loaded']"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30m
+      start_interval: 5s
+    restart: "no"

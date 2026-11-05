@@ -24,6 +24,7 @@ class Settings:
     upload_token_ttl_s: int
     long_poll_s: float
     engine: str
+    batch_size: int
 
 
 def _secret(data_dir: Path, env: Mapping[str, str]) -> str:
@@ -50,7 +51,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         public_base_url=env.get("PUBLIC_BASE_URL", "https://soybean-wsl.taila3fd19.ts.net").rstrip("/"),
         port=int(env.get("PORT", "8765")),
         connector_secret=_secret(data_dir, env),
-        model_id=env.get("WHISPER_MODEL", "openai/whisper-large-v3"),
+        model_id=env.get("WHISPER_MODEL", "openai/whisper-large-v3-turbo"),
         language=env.get("WHISPER_LANGUAGE", "en"),
         min_free_vram_gb=float(env.get("MIN_FREE_VRAM_GB", "4")),
         retention_days=int(env.get("RETENTION_DAYS", "30")),
@@ -59,6 +60,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         upload_token_ttl_s=int(env.get("UPLOAD_TOKEN_TTL_S", "7200")),
         long_poll_s=float(env.get("LONG_POLL_S", "100")),
         engine=env.get("ENGINE", "whisper"),
+        batch_size=int(env.get("WHISPER_BATCH", "8")),
     )
 
 

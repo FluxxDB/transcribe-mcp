@@ -61,8 +61,9 @@ class Worker:
             def progress(frac: float) -> None:
                 self.store.update(job, progress=round(min(max(frac, 0.0), 1.0) * 0.9, 3))
 
-            segments = self.engine.transcribe(audio, prompt, progress)
-            segments, retried = self._repair(audio, segments, prompt)
+            speech = speech_regions(audio, SAMPLE_RATE)
+            segments = self.engine.transcribe(audio, speech, prompt, progress)
+            segments, retried = self._repair(audio, speech, segments, prompt)
             self.store.update(job, progress=0.97)
             self._write(job, segments, duration, retried)
             gaps = [[s.start, s.end] for s in segments if s.kind == "gap"]
@@ -77,9 +78,8 @@ class Worker:
             audio_path.unlink(missing_ok=True)
             self.store.update(job, audio_path=None)
 
-    def _repair(self, audio, segments: list[Segment], prompt: str) -> tuple[list[Segment], int]:
+    def _repair(self, audio, speech, segments: list[Segment], prompt: str) -> tuple[list[Segment], int]:
         """Re-run stretches with uncovered speech or repetition loops; mark what stays empty."""
-        speech = speech_regions(audio, SAMPLE_RATE)
         windows = _merge(find_uncovered(speech, segments) + find_loops(segments))
         for start, end in windows:
             new = self.engine.transcribe_window(audio, start, end, prompt)

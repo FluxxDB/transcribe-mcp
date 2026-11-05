@@ -1,0 +1,167 @@
+"""Whisper on the GPU: transformers in fp16, decoding silence-cut chunks in batches.
+
+Measured on the RX 7900 GRE with an hour of two-person podcast audio (see README): large-v3-turbo
+in this mode ran about 70x real time in 2.3 GB of VRAM, with no repetition loops and no long
+stretches dropped. Each chunk is checked afterwards; a chunk that loops or has far fewer words
+than its speech should produce is decoded again, and one that still looks thin gets a visible
+[unclear] marker so Claude and the reader know.
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+import numpy as np
+
+from .audio import SAMPLE_RATE
+from .chunking import choose, looks_looped, offsets_to_segments, plan_chunks, speech_seconds, too_few_words
+from .config import Settings
+from .coverage import _norm_words
+from .models import Segment
+from .vad import speech_regions
+
+log = logging.getLogger(__name__)
+
+MAX_CHUNK_S = 28.0
+RETRY_TEMPERATURES = (0.2, 0.4, 0.6, 0.8, 1.0)
+MARK_BELOW_WORDS_PER_S = 0.6  # still this thin after retries: add an [unclear] marker
+
+
+@dataclass
+class _Decoded:
+    text: str
+    offsets: list[dict]
+
+    @property
+    def words(self) -> int:
+        return len(_norm_words(self.text))
+
+
+def _exit(msg: str) -> None:
+    print(msg, file=sys.stderr, flush=True)
+    raise SystemExit(3)
+
+
+class WhisperEngine:
+    def __init__(self, settings: Settings):
+        import torch
+
+        self.torch = torch
+        if not torch.cuda.is_available():
+            _exit("No GPU found. Check that the container has /dev/dxg and the ROCDXG mounts (see compose.yaml).")
+        free, _total = torch.cuda.mem_get_info()
+        free_gb = free / 1024**3
+        if free_gb < settings.min_free_vram_gb:
+            _exit(f"Not enough free GPU memory ({free_gb:.1f} GB free). Stop vLLM "
+                  "(`cd ~/Projects/vllm-serve && docker compose down`) and start again.")
+        from transformers import WhisperForConditionalGeneration, WhisperProcessor
+
+        t0 = time.time()
+        log.info("loading %s on %s", settings.model_id, torch.cuda.get_device_name(0))
+        self.model = WhisperForConditionalGeneration.from_pretrained(
+            settings.model_id, dtype=torch.float16, attn_implementation="sdpa"
+        ).to("cuda").eval()
+        self.proc = WhisperProcessor.from_pretrained(settings.model_id)
+        self.language = settings.language
+        self.batch = max(1, settings.batch_size)
+        self._decode([np.zeros(SAMPLE_RATE, np.float32)], "")  # warm-up: first kernels compile here
+        log.info("model ready in %.1f s", time.time() - t0)
+
+    # ---- decoding --------------------------------------------------------
+
+    def _decode(self, pieces: list[np.ndarray], prompt: str, temperature: float | None = None) -> list[_Decoded]:
+        torch = self.torch
+        feats = self.proc.feature_extractor(pieces, sampling_rate=SAMPLE_RATE, return_tensors="pt")
+        kw: dict = dict(language=self.language, task="transcribe", return_timestamps=True)
+        if prompt:
+            kw["prompt_ids"] = torch.tensor(self.proc.get_prompt_ids(prompt)).to("cuda")
+        if temperature:
+            kw.update(do_sample=True, temperature=temperature)
+        with torch.inference_mode():
+            out = self.model.generate(feats.input_features.to("cuda", torch.float16), **kw)
+        seqs = out.sequences if hasattr(out, "sequences") else out
+        res = []
+        for seq in seqs:
+            d = self.proc.tokenizer.decode(seq, skip_special_tokens=True, output_offsets=True)
+            text, offs = (d["text"], d.get("offsets") or []) if isinstance(d, dict) else (d, [])
+            if prompt:
+                text, offs = _strip_echo(text, offs, prompt)
+            res.append(_Decoded(text, list(offs)))
+        return res
+
+    def _retry(self, piece: np.ndarray, current: _Decoded, speech_s: float) -> _Decoded:
+        cands = [current]
+        for t in RETRY_TEMPERATURES:
+            r = self._decode([piece], "", t)[0]
+            cands.append(r)
+            if not looks_looped(r.text) and not too_few_words(r.text, speech_s):
+                break
+        return choose(cands, text_of=lambda c: c.text)
+
+    def _run_chunks(self, audio: np.ndarray, offset: float, chunks: list[tuple[float, float]],
+                    speech: list[tuple[float, float]], prompt: str,
+                    progress: Callable[[float], None] | None) -> list[Segment]:
+        pieces = [audio[int(s * SAMPLE_RATE):int(e * SAMPLE_RATE)] for s, e in chunks]
+        n = len(pieces)
+        results: list[_Decoded] = []
+        for b in range(0, n, self.batch):
+            batch = pieces[b:b + self.batch]
+            plain = self._decode(batch, "")
+            if prompt:
+                # Slide terms help spelling, but a prompt can also make Whisper drop speech. Keep the
+                # prompted text only where it is clean and at least as complete as the plain one.
+                prompted = self._decode(batch, prompt)
+                plain = [p if (not looks_looped(p.text) and p.words >= 0.9 * q.words) else q
+                         for p, q in zip(prompted, plain)]
+            results.extend(plain)
+            if progress:
+                progress(0.9 * len(results) / n)
+        segments: list[Segment] = []
+        redone = marked = 0
+        for i, ((s, e), r) in enumerate(zip(chunks, results)):
+            sp = speech_seconds(speech, s, e)
+            if looks_looped(r.text) or too_few_words(r.text, sp):
+                r = self._retry(pieces[i], r, sp)
+                redone += 1
+            segs = offsets_to_segments(r.offsets, r.text, offset + s, offset + e)
+            if too_few_words(r.text, sp, min_rate=MARK_BELOW_WORDS_PER_S):
+                segs.append(Segment(offset + s, offset + e, "", "gap"))
+                marked += 1
+            segments.extend(segs)
+        if progress:
+            progress(1.0)
+        log.info("%d chunks, %d decoded again, %d marked unclear", n, redone, marked)
+        return segments
+
+    # ---- Engine protocol -------------------------------------------------
+
+    def transcribe(self, audio: np.ndarray, speech: list[tuple[float, float]], prompt: str,
+                   progress: Callable[[float], None]) -> list[Segment]:
+        duration = len(audio) / SAMPLE_RATE
+        chunks = plan_chunks(speech, duration, MAX_CHUNK_S)
+        return self._run_chunks(audio, 0.0, chunks, speech, prompt, progress)
+
+    def transcribe_window(self, audio: np.ndarray, start: float, end: float, prompt: str) -> list[Segment]:
+        """A second try at one stretch, on its own (no slide prompt, which is the riskier mode)."""
+        sub = audio[int(start * SAMPLE_RATE):int(end * SAMPLE_RATE)]
+        if len(sub) == 0:
+            return []
+        speech = speech_regions(sub, SAMPLE_RATE)
+        chunks = plan_chunks(speech, len(sub) / SAMPLE_RATE, MAX_CHUNK_S)
+        segs = self._run_chunks(sub, start, chunks, speech, "", None)
+        return [s for s in segs if s.kind == "speech"]
+
+
+def _strip_echo(text: str, offsets: list[dict], prompt: str) -> tuple[str, list[dict]]:
+    """Drop the prompt if Whisper repeats it at the start of its output."""
+    p = prompt.strip()
+    if text.strip().startswith(p):
+        text = text.strip()[len(p):]
+        if offsets and offsets[0]["text"].strip().startswith(p):
+            first = dict(offsets[0], text=offsets[0]["text"].strip()[len(p):])
+            offsets = [first] + offsets[1:]
+    return text, offsets

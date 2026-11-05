@@ -42,7 +42,7 @@ class FakeEngine:
         self.window_calls = []
         self.prompts = []
 
-    def transcribe(self, audio, prompt, progress):
+    def transcribe(self, audio, speech, prompt, progress):
         self.prompts.append(prompt)
         if self.fail:
             raise RuntimeError(self.fail)
