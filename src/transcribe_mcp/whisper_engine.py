@@ -29,7 +29,10 @@ log = logging.getLogger(__name__)
 
 MAX_CHUNK_S = 28.0
 RETRY_TEMPERATURES = (0.2, 0.4, 0.6, 0.8, 1.0)
-MARK_BELOW_WORDS_PER_S = 0.6  # still this thin after retries: add an [unclear] marker
+MARK_BELOW_WORDS_PER_S = 0.6
+# Used as an extra decode when there are no slide terms: on test audio a prompted decode kept
+# interjections and crosstalk ("Did you go get money out of the ATM?") that plain decodes dropped.
+GENERIC_PROMPT = "Okay. So, um, yeah, I mean, you know, right? Let's get started."  # still this thin after retries: add an [unclear] marker
 
 
 @dataclass
@@ -121,12 +124,15 @@ class WhisperEngine:
         # Slide terms help spelling but can make Whisper drop speech, so with hints the main model
         # also decodes without them.
         variants = [(0, prompt)] + [(i, prompt) for i in range(1, len(self.models))]
-        if prompt:
-            variants.append((0, ""))
+        variants.append((0, "" if prompt else GENERIC_PROMPT))
+        wins = [0] * len(variants)
         for b in range(0, n, self.batch):
             batch = pieces[b:b + self.batch]
             decoded = [self._decode(m, batch, p) for m, p in variants]
-            results.extend(pick(list(c), text_of=lambda d: d.text) for c in zip(*decoded))
+            for cands in zip(*decoded):
+                chosen = pick(list(cands), text_of=lambda d: d.text)
+                wins[[id(c) for c in cands].index(id(chosen))] += 1
+                results.append(chosen)
             if progress:
                 progress(0.9 * len(results) / n)
         segments: list[Segment] = []
@@ -143,7 +149,8 @@ class WhisperEngine:
             segments.extend(segs)
         if progress:
             progress(1.0)
-        log.info("%d chunks, %d decoded again, %d marked unclear", n, redone, marked)
+        log.info("%d chunks, %d decoded again, %d marked unclear; chunks won per decode %s: %s",
+                 n, redone, marked, [(m, bool(p)) for m, p in variants], wins)
         return segments
 
     # ---- Engine protocol -------------------------------------------------
