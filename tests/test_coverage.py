@@ -52,3 +52,19 @@ def test_merge_fill_replaces_and_orders():
     segs = [Segment(0, 10, "a"), Segment(30, 40, "d")]
     out = merge_fill(segs, (12, 28), [Segment(12, 20, "b"), Segment(20, 28, "c")])
     assert [s.text for s in out] == ["a", "b", "c", "d"]
+
+
+def test_merge_fill_keeps_gap_segments_from_the_fill():
+    from transcribe_mcp.coverage import merge_fill
+
+    out = merge_fill([Segment(0, 10, "a b c")], (10, 40),
+                     [Segment(10, 20, "plenty of words here"), Segment(20, 40, "", "gap")])
+    assert [s.kind for s in out] == ["speech", "speech", "gap"]
+
+
+def test_widen_covers_segments_the_window_cuts_through():
+    from transcribe_mcp.coverage import widen
+
+    segs = [Segment(5, 12, "alpha beta gamma delta"), Segment(11.5, 18, "loop loop loop"), Segment(30, 40, "x")]
+    assert widen((11.5, 18), segs) == (5, 18)
+    assert widen((20, 25), segs) == (20, 25)

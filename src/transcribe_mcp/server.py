@@ -55,11 +55,11 @@ class Service:
         job = self.store.create(name.rsplit("/", 1)[-1], hint_terms)
         url = f"{self.settings.public_base_url}/upload/{job.token}"
         tmp = f"/tmp/upload_{job.id}"
-        single = f"curl -sS --fail -T {_q(path)} {_q(url)}"
+        single = f"curl -sS --fail-with-body -T {_q(path)} {_q(url)}"
         chunked = (
             f"mkdir -p {tmp} && split -b 16m {_q(path)} {tmp}/c_ && i=0 && "
-            f"for f in {tmp}/c_*; do curl -sS --fail -T \"$f\" {_q(url + '?chunk=')}$i || exit 1; "
-            f"i=$((i+1)); done && curl -sS --fail -X POST {_q(url + '/complete?chunks=')}$i"
+            f"for f in {tmp}/c_*; do curl -sS --fail-with-body -T \"$f\" {_q(url + '?chunk=')}$i || exit 1; "
+            f"i=$((i+1)); done && curl -sS --fail-with-body -X POST {_q(url + '/complete?chunks=')}$i"
         )
         return (
             f'Created job_id "{job.id}" for "{job.filename}".\n\n'

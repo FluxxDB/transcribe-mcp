@@ -12,7 +12,8 @@ from pathlib import Path
 
 from .audio import SAMPLE_RATE, AudioError, decode_audio
 from .config import Settings
-from .coverage import _merge, find_loops, find_uncovered, merge_fill
+from .chunking import MARK_BELOW_WORDS_PER_S, speech_seconds, too_few_words
+from .coverage import _merge, find_loops, find_uncovered, merge_fill, widen
 from .engine import Engine
 from .jobs import JobStore
 from .models import Segment
@@ -80,10 +81,13 @@ class Worker:
 
     def _repair(self, audio, speech, segments: list[Segment], prompt: str) -> tuple[list[Segment], int]:
         """Re-run stretches with uncovered speech or repetition loops; mark what stays empty."""
-        windows = _merge(find_uncovered(speech, segments) + find_loops(segments))
+        windows = _merge([widen(w, segments) for w in find_uncovered(speech, segments) + find_loops(segments)])
         for start, end in windows:
             new = self.engine.transcribe_window(audio, start, end, prompt)
-            if find_loops(new):
+            said = " ".join(s.text for s in new if s.kind == "speech")
+            # Still looping, or far too few words for the speech in it: keep the stretch marked.
+            if find_loops(new) or too_few_words(said, speech_seconds(speech, start, end),
+                                                min_rate=MARK_BELOW_WORDS_PER_S):
                 new = []
             segments = merge_fill(segments, (start, end), new)
         return segments, len(windows)

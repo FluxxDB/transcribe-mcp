@@ -111,7 +111,16 @@ def find_loops(segments: list[Segment], min_repeats: int = 4) -> list[Interval]:
 def merge_fill(segments: list[Segment], window: Interval, new_segments: list[Segment]) -> list[Segment]:
     ws, we = window
     kept = [s for s in segments if s.end <= ws or s.start >= we]
-    fill = [s for s in new_segments if s.text.strip()]
+    fill = [s for s in new_segments if s.text.strip() or s.kind == "gap"]
     if not fill:
         fill = [Segment(ws, we, "", "gap")]
     return sorted(kept + fill, key=lambda s: (s.start, s.end))
+
+
+def widen(window: Interval, segments: list[Segment]) -> Interval:
+    """Grow a window to whole segments, so re-running it never removes words outside it."""
+    ws, we = window
+    for s in segments:
+        if s.end > ws and s.start < we:
+            ws, we = min(ws, s.start), max(we, s.end)
+    return ws, we

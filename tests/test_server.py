@@ -38,7 +38,7 @@ def test_start_returns_job_and_command(settings):
     out = svc.start_transcription("lec 1.mp3", ["eigenvector"])
     job_id = _job_id(out)
     url, token = _url_token(out)
-    assert "curl -sS --fail -T '/mnt/user-data/uploads/lec 1.mp3' '" + url + "'" in out
+    assert "curl -sS --fail-with-body -T '/mnt/user-data/uploads/lec 1.mp3' '" + url + "'" in out
     assert "?chunk=" in out and "/complete?chunks=" in out
     assert store.get(job_id).hint_terms == ["eigenvector"]
 

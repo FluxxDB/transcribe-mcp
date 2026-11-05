@@ -58,11 +58,11 @@ def test_uncovered_speech_retried_then_marked(settings):
 def test_uncovered_speech_recovered_by_retry(settings):
     store = JobStore(settings.data_dir, token_ttl_s=7200)
     engine = FakeEngine([Segment(0, 10, "First part."), Segment(20, 30, "Last part.")],
-                        windows={(11, 19): [Segment(11, 19, "Middle part.")]})
+                        windows={(11, 19): [Segment(11, 19, "And this is the middle part, which the first pass had skipped entirely.")]})
     job, _ = _job_with_audio(settings, store)
     Worker(store, engine, settings).process(job.id)
     txt = (settings.data_dir / "transcripts" / f"{job.id}.txt").read_text()
-    assert "Middle part." in txt and "[unclear" not in txt
+    assert "the middle part" in txt and "[unclear" not in txt
 
 
 def test_silence_is_not_marked(settings):
@@ -81,3 +81,15 @@ def test_engine_crash_fails_job_and_deletes_audio(settings):
     job = store.get(job.id)
     assert job.status == "failed" and "HIP out of memory" in job.error
     assert not path.exists()
+
+
+def test_thin_retry_is_still_marked(settings):
+    # The re-run of a stretch with ~8 s of speech returns one word: the stretch must stay marked.
+    store = JobStore(settings.data_dir, token_ttl_s=7200)
+    engine = FakeEngine([Segment(0, 10, "First part."), Segment(20, 30, "Last part.")],
+                        windows={(11, 19): [Segment(11, 12, "Okay.")]})
+    job, _ = _job_with_audio(settings, store)
+    Worker(store, engine, settings).process(job.id)
+    txt = (settings.data_dir / "transcripts" / f"{job.id}.txt").read_text()
+    assert "[unclear" in txt
+    assert store.get(job.id).gaps

@@ -17,6 +17,9 @@ from .models import Segment
 Interval = tuple[float, float]
 T = TypeVar("T")
 
+# Still this thin (words per second of detected speech) after retries: mark the stretch [unclear].
+MARK_BELOW_WORDS_PER_S = 0.6
+
 
 def _silences(speech: list[Interval], duration: float) -> list[tuple[float, float]]:
     """(midpoint, length) of every pause, including before the first and after the last speech."""
@@ -101,6 +104,12 @@ def offsets_to_segments(offsets: list[dict], text: str, c0: float, c1: float) ->
         start = min(max(c0 + (a or 0.0), c0), c1)
         end = c1 if b is None else min(max(c0 + b, c0), c1)
         segs.append(Segment(start, max(start, end), t))
+    # Whisper can leave words after its last timestamp out of the offsets; keep them.
+    said = " ".join(o["text"] for o in offsets).split()
+    words = text.split()
+    if len(words) > len(said):
+        tail_start = segs[-1].end if segs else c0
+        segs.append(Segment(tail_start, c1, " ".join(words[len(said):])))
     return segs
 
 

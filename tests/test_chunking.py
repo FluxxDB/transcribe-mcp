@@ -131,3 +131,12 @@ def test_merge_insertions_at_start_and_no_duplicate_repeats():
                               "it felt pretty real. it felt pretty real. like")
     assert n == 0
     assert merge_insertions([], "anything at all here") == ([], 0)
+
+
+def test_offsets_to_segments_keeps_words_after_the_last_timestamp():
+    offs = [{"text": " Hello there.", "timestamp": (0.0, 2.5)}]
+    segs = offsets_to_segments(offs, " Hello there. And one more thing", 100.0, 110.0)
+    assert [(s.start, s.end, s.text) for s in segs] == [
+        (100.0, 102.5, "Hello there."),
+        (102.5, 110.0, "And one more thing"),
+    ]

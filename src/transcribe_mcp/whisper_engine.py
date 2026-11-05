@@ -20,7 +20,7 @@ from typing import Callable
 import numpy as np
 
 from .audio import SAMPLE_RATE
-from .chunking import choose, looks_looped, merge_insertions, offsets_to_segments, pick, plan_chunks, speech_seconds, too_few_words
+from .chunking import MARK_BELOW_WORDS_PER_S, choose, looks_looped, merge_insertions, offsets_to_segments, pick, plan_chunks, speech_seconds, too_few_words
 from .config import Settings
 from .coverage import _norm_words
 from .models import Segment
@@ -30,10 +30,9 @@ log = logging.getLogger(__name__)
 
 MAX_CHUNK_S = 28.0
 RETRY_TEMPERATURES = (0.2, 0.4, 0.6, 0.8, 1.0)
-MARK_BELOW_WORDS_PER_S = 0.6
 # Used as an extra decode when there are no slide terms: on test audio a prompted decode kept
 # interjections and crosstalk ("Did you go get money out of the ATM?") that plain decodes dropped.
-GENERIC_PROMPT = "Okay. So, um, yeah, I mean, you know, right? Let's get started."  # still this thin after retries: add an [unclear] marker
+GENERIC_PROMPT = "Okay. So, um, yeah, I mean, you know, right? Let's get started."
 
 
 @dataclass
@@ -174,8 +173,7 @@ class WhisperEngine:
             return []
         speech = speech_regions(sub, SAMPLE_RATE)
         chunks = plan_chunks(speech, len(sub) / SAMPLE_RATE, MAX_CHUNK_S)
-        segs = self._run_chunks(sub, start, chunks, speech, "", None)
-        return [s for s in segs if s.kind == "speech"]
+        return self._run_chunks(sub, start, chunks, speech, "", None)
 
 
 def _strip_echo(text: str, offsets: list[dict], prompt: str) -> tuple[str, list[dict]]:
