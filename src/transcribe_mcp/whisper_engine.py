@@ -3,8 +3,8 @@
 Measured on the RX 7900 GRE with an hour of two-person podcast audio (see README): large-v3-turbo
 in this mode ran about 70x real time in 2.3 GB of VRAM, with no repetition loops and no long
 stretches dropped. A single pass still drops an occasional short phrase, and a different model
-drops different ones, so every chunk is decoded three ways (main model, second model, main model
-with a different prompt). The most complete version is kept, and any phrase only another version
+drops different ones, so every chunk is decoded three or four ways (main model, second model, main model
+with a generic prompt, and main model without slide terms when there are some). The most complete version is kept, and any phrase only another version
 heard is merged into it. A chunk that still loops or has far fewer words than its speech should
 produce is decoded again, and one that still looks thin gets a visible [unclear] marker.
 """
@@ -125,7 +125,9 @@ class WhisperEngine:
         # Slide terms help spelling but can make Whisper drop speech, so with hints the main model
         # also decodes without them.
         variants = [(0, prompt)] + [(i, prompt) for i in range(1, len(self.models))]
-        variants.append((0, "" if prompt else GENERIC_PROMPT))
+        if prompt:
+            variants.append((0, ""))
+        variants.append((0, GENERIC_PROMPT))
         wins = [0] * len(variants)
         for b in range(0, n, self.batch):
             batch = pieces[b:b + self.batch]
