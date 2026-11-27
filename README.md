@@ -136,9 +136,9 @@ The script sets up `.venv` (first run: a few minutes, plus the 5 GB of Whisper m
 the Mac to your tailnet as `mac-transcriber`, turns on Funnel, keeps the Mac awake while it runs,
 and prints the connector URL. Ctrl-C stops everything it started.
 
-Measured on an M5 Pro (24 GB): **about 8 minutes per hour of audio** with both models and slide
-terms. `WHISPER_SECOND_MODEL=` (empty) in `.env` makes it faster, at the cost of an occasional
-dropped phrase.
+Measured on an M5 Pro (24 GB) with 36 minutes of synthetic speech: **about 5 minutes per hour of
+audio**, and about 8 with slide terms. `WHISPER_SECOND_MODEL=` (empty) in `.env` makes it faster, at
+the cost of an occasional dropped phrase.
 
 - **The Mac has its own connector URL**: `https://mac-transcriber.taila3fd19.ts.net/<secret>/mcp`,
   with its own secret in `data/secret`. Add it in claude.ai as a second connector, for example
@@ -146,8 +146,7 @@ dropped phrase.
 - **Tailscale:** the script runs its own Tailscale node from Homebrew, with its state in
   `~/.local/state/tailscale-mac`, and doesn't use the Tailscale app. The app can't connect while
   UVA's Cisco VPN is on, because that VPN accepts IPv6 connections and then drops them. The script's
-  node sends its traffic through `scripts/v4proxy.py`, which forces IPv4, so it works with the VPN
-  on or off. On the first run it prints a sign-in link; open it on any device.
+  node sends its traffic through `scripts/v4proxy.py`, which forces IPv4. Tested with the VPN on. On the first run it prints a sign-in link; open it on any device.
 - **If claude.ai's code execution only allows some domains,** add `mac-transcriber.taila3fd19.ts.net`.
 
 ## Settings (`.env`)

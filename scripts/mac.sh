@@ -22,19 +22,22 @@ ts() { "$BREW_TS/tailscale" --socket="$SOCK" "$@"; }
 uv pip install --quiet --python .venv/bin/python -e ".[mac]"
 uv pip install --quiet --python .venv/bin/python --no-deps silero-vad==6.2.3
 
-# 2. Tailscale node with Funnel. Everything started here stops when this script exits.
+# 2. Tailscale node with Funnel. Leftovers from an earlier run are cleared first, and everything
+# started here stops when this script exits (Ctrl-C, closed terminal, or kill).
+pkill -f "tailscaled --tun=userspace-networking --statedir=$TS_DIR" 2>/dev/null || true
+pkill -f "scripts/v4proxy.py $PROXY_PORT" 2>/dev/null || true
+pkill -f "python -m transcribe_mcp" 2>/dev/null || true
+sleep 1
 pids=""
-cleanup() { [ -n "$pids" ] && kill $pids 2>/dev/null; true; }
-trap cleanup EXIT
+cleanup() { trap - EXIT INT TERM HUP; [ -n "$pids" ] && kill $pids 2>/dev/null; exit 0; }
+trap cleanup EXIT INT TERM HUP
 mkdir -p "$TS_DIR"
-if ! ts status --json >/dev/null 2>&1; then  # no Tailscale daemon of ours running yet
-  .venv/bin/python scripts/v4proxy.py "$PROXY_PORT" & pids="$pids $!"
-  rm -f "$SOCK"
-  HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" HTTP_PROXY="http://127.0.0.1:$PROXY_PORT" \
-    "$BREW_TS/tailscaled" --tun=userspace-networking --statedir="$TS_DIR" --socket="$SOCK" --port=0 \
-    >"$TS_DIR/tailscaled.log" 2>&1 & pids="$pids $!"
-  until ts status --json >/dev/null 2>&1; do sleep 0.5; done
-fi
+.venv/bin/python scripts/v4proxy.py "$PROXY_PORT" & pids="$pids $!"
+rm -f "$SOCK"
+HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" HTTP_PROXY="http://127.0.0.1:$PROXY_PORT" \
+  "$BREW_TS/tailscaled" --tun=userspace-networking --statedir="$TS_DIR" --socket="$SOCK" --port=0 \
+  >"$TS_DIR/tailscaled.log" 2>&1 & pids="$pids $!"
+until ts status --json >/dev/null 2>&1; do sleep 0.5; done
 state() { ts status --json | .venv/bin/python -c 'import json,sys; print(json.load(sys.stdin)["BackendState"])'; }
 for _ in $(seq 1 30); do case "$(state)" in Running|NeedsLogin) break;; esac; sleep 1; done
 if [ "$(state)" != Running ]; then
@@ -54,4 +57,6 @@ export HOST="${HOST:-127.0.0.1}"         # only Funnel reaches it, not the local
 export PYTHONUNBUFFERED=1
 
 # caffeinate keeps the Mac awake while the server runs, so a job isn't cut off by sleep.
-caffeinate -i .venv/bin/python -m transcribe_mcp
+.venv/bin/python -m transcribe_mcp & server=$!
+caffeinate -i -w "$server" & pids="$pids $server $!"
+wait "$server"
