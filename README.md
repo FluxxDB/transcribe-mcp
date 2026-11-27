@@ -132,15 +132,23 @@ cd ~/Projects/transcribe-mcp
 scripts/mac.sh                  # Ctrl-C to stop
 ```
 
-The script sets up `.venv` (first run: a few minutes, plus the 5 GB of Whisper models), turns on
-Tailscale Funnel for this Mac, keeps the Mac awake while it runs, and prints the connector URL.
+The script sets up `.venv` (first run: a few minutes, plus the 5 GB of Whisper models), connects
+the Mac to your tailnet as `mac-transcriber`, turns on Funnel, keeps the Mac awake while it runs,
+and prints the connector URL. Ctrl-C stops everything it started.
 
-- **The Mac has its own connector URL** (its own Tailscale name and its own secret in `data/secret`),
-  so add it in claude.ai as a second connector, for example "Transcriber (Mac)". Enable whichever
-  computer is on.
-- Tailscale must be signed in and connected. A full-tunnel VPN like UVA's Cisco client can stop
-  Tailscale from reaching its servers; disconnect it while you transcribe if Tailscale won't connect.
-- If claude.ai's code execution only allows some domains, add the Mac's `ts.net` name too.
+Measured on an M5 Pro (24 GB): **about 8 minutes per hour of audio** with both models and slide
+terms. `WHISPER_SECOND_MODEL=` (empty) in `.env` makes it faster, at the cost of an occasional
+dropped phrase.
+
+- **The Mac has its own connector URL**: `https://mac-transcriber.taila3fd19.ts.net/<secret>/mcp`,
+  with its own secret in `data/secret`. Add it in claude.ai as a second connector, for example
+  "Transcriber (Mac)", and enable whichever computer is on.
+- **Tailscale:** the script runs its own Tailscale node from Homebrew, with its state in
+  `~/.local/state/tailscale-mac`, and doesn't use the Tailscale app. The app can't connect while
+  UVA's Cisco VPN is on, because that VPN accepts IPv6 connections and then drops them. The script's
+  node sends its traffic through `scripts/v4proxy.py`, which forces IPv4, so it works with the VPN
+  on or off. On the first run it prints a sign-in link; open it on any device.
+- **If claude.ai's code execution only allows some domains,** add `mac-transcriber.taila3fd19.ts.net`.
 
 ## Settings (`.env`)
 
