@@ -122,6 +122,26 @@ From the Mac, you can also run the whole flow without claude.ai:
 uv run --with "mcp>=1.29,<2" python scripts/e2e.py "<connector URL>" ~/Downloads/lecture.mp3
 ```
 
+## Running on a Mac instead (Apple Silicon)
+
+When the PC is off, a Mac with an M-series chip can run the same transcriber on its GPU. Docker on
+macOS can't use the GPU, so it runs in a local Python environment:
+
+```bash
+cd ~/Projects/transcribe-mcp
+scripts/mac.sh                  # Ctrl-C to stop
+```
+
+The script sets up `.venv` (first run: a few minutes, plus the 5 GB of Whisper models), turns on
+Tailscale Funnel for this Mac, keeps the Mac awake while it runs, and prints the connector URL.
+
+- **The Mac has its own connector URL** (its own Tailscale name and its own secret in `data/secret`),
+  so add it in claude.ai as a second connector, for example "Transcriber (Mac)". Enable whichever
+  computer is on.
+- Tailscale must be signed in and connected. A full-tunnel VPN like UVA's Cisco client can stop
+  Tailscale from reaching its servers; disconnect it while you transcribe if Tailscale won't connect.
+- If claude.ai's code execution only allows some domains, add the Mac's `ts.net` name too.
+
 ## Settings (`.env`)
 
 | Variable | Default | What it does |
@@ -135,6 +155,7 @@ uv run --with "mcp>=1.29,<2" python scripts/e2e.py "<connector URL>" ~/Downloads
 | `MIN_FREE_VRAM_GB` | `8` | Refuse to start below this much free GPU memory |
 | `RETENTION_DAYS` | `30` | Raw transcripts are deleted after this |
 | `PART_CHARS` | `25000` | Maximum transcript characters per `get_transcript` result |
+| `HOST` | `0.0.0.0` (`127.0.0.1` on the Mac) | Address the server listens on |
 | `HF_HOME` | `~/Projects/.huggingface` | Shared model cache (same as vLLM) |
 
 ## What's kept on the PC

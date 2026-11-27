@@ -26,6 +26,7 @@ class Settings:
     engine: str
     batch_size: int
     second_model_id: str
+    host: str
 
 
 def _secret(data_dir: Path, env: Mapping[str, str]) -> str:
@@ -63,6 +64,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         engine=env.get("ENGINE", "whisper"),
         batch_size=int(env.get("WHISPER_BATCH", "8")),
         second_model_id=env.get("WHISPER_SECOND_MODEL", "openai/whisper-large-v3").strip(),
+        host=env.get("HOST", "0.0.0.0"),
     )
 
 

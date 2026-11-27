@@ -211,7 +211,7 @@ def create_app(svc: Service) -> Starlette:
     mcp = FastMCP(
         name="transcribe",
         instructions=SERVER_INSTRUCTIONS,
-        host="0.0.0.0",
+        host=s.host,
         port=s.port,
         streamable_http_path=f"/{s.connector_secret}/mcp",
         stateless_http=True,

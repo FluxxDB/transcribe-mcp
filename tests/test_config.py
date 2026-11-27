@@ -36,3 +36,8 @@ def test_defaults(tmp_path):
     assert s.retention_days == 30
     assert s.long_poll_s == 100.0
     assert s.language == "en"
+
+
+def test_host_defaults_to_all_interfaces_and_can_be_local(tmp_path):
+    assert load_settings({"DATA_DIR": str(tmp_path)}).host == "0.0.0.0"
+    assert load_settings({"DATA_DIR": str(tmp_path), "HOST": "127.0.0.1"}).host == "127.0.0.1"

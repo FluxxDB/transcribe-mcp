@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -16,7 +17,16 @@ class AudioError(Exception):
 
 
 def ffmpeg_bin() -> str:
-    return os.environ.get("FFMPEG_BIN", "ffmpeg")
+    """FFMPEG_BIN if set, else ffmpeg on the PATH, else the copy bundled with imageio-ffmpeg (Mac)."""
+    if os.environ.get("FFMPEG_BIN"):
+        return os.environ["FFMPEG_BIN"]
+    if shutil.which("ffmpeg"):
+        return "ffmpeg"
+    try:
+        import imageio_ffmpeg
+    except ImportError:
+        return "ffmpeg"
+    return imageio_ffmpeg.get_ffmpeg_exe()
 
 
 def decode_audio(path: Path, sr: int = SAMPLE_RATE) -> np.ndarray:

@@ -38,7 +38,7 @@ def main() -> None:
     url = connector_url(settings)
     bar = "=" * max(60, len(url) + 4)
     print(f"\n{bar}\n  Transcriber ready. Connector URL for claude.ai:\n  {url}\n{bar}\n", flush=True)
-    uvicorn.run(app, host="0.0.0.0", port=settings.port, log_level="info", timeout_graceful_shutdown=5)
+    uvicorn.run(app, host=settings.host, port=settings.port, log_level="info", timeout_graceful_shutdown=5)
 
 
 if __name__ == "__main__":

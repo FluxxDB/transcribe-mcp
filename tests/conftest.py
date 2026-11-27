@@ -12,8 +12,15 @@ try:
 except ImportError:  # in the container ffmpeg is on PATH
     pass
 
+from transcribe_mcp import vad
 from transcribe_mcp.config import load_settings
 from transcribe_mcp.models import Segment
+
+
+@pytest.fixture(autouse=True)
+def energy_vad(monkeypatch):
+    """Test audio is synthetic tones: use the energy detector even where Silero is installed."""
+    monkeypatch.setattr(vad, "_silero_regions", lambda audio, sr: None)
 
 
 def write_tone_wav(path, seconds=30.0, sr=16000, silent=()):

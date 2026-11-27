@@ -1,4 +1,5 @@
-"""Whisper on the GPU: transformers in fp16, decoding silence-cut chunks in batches.
+"""Whisper on the GPU (AMD via ROCm, or Apple Silicon via MPS): transformers in fp16, decoding
+silence-cut chunks in batches.
 
 Measured on the RX 7900 GRE with an hour of two-person podcast audio (see README): large-v3-turbo
 in this mode ran about 70x real time in 2.3 GB of VRAM, with no repetition loops and no long
@@ -55,15 +56,20 @@ class WhisperEngine:
         import torch
 
         self.torch = torch
-        if not torch.cuda.is_available():
-            _exit("No GPU found. Check that the container has /dev/dxg and the ROCDXG mounts (see compose.yaml).")
-        free, _total = torch.cuda.mem_get_info()
-        free_gb = free / 1024**3
-        if free_gb < settings.min_free_vram_gb:
-            _exit(f"Not enough free GPU memory ({free_gb:.1f} GB free). Stop vLLM "
-                  "(`cd ~/Projects/vllm-serve && docker compose down`) and start again.")
         t0 = time.time()
-        log.info("GPU: %s, %.1f GB free", torch.cuda.get_device_name(0), free_gb)
+        if torch.cuda.is_available():  # the PC (ROCm reports itself as CUDA)
+            self.device = "cuda"
+            free, _total = torch.cuda.mem_get_info()
+            free_gb = free / 1024**3
+            if free_gb < settings.min_free_vram_gb:
+                _exit(f"Not enough free GPU memory ({free_gb:.1f} GB free). Stop vLLM "
+                      "(`cd ~/Projects/vllm-serve && docker compose down`) and start again.")
+            log.info("GPU: %s, %.1f GB free", torch.cuda.get_device_name(0), free_gb)
+        elif torch.backends.mps.is_available():  # Apple Silicon Mac; memory is shared with the system
+            self.device = "mps"
+            log.info("GPU: Apple Silicon (MPS)")
+        else:
+            _exit("No GPU found. Check that the container has /dev/dxg and the ROCDXG mounts (see compose.yaml).")
         ids = [settings.model_id] + ([settings.second_model_id] if settings.second_model_id else [])
         self.models = [self._load(m) for m in ids]
         self.language = settings.language
@@ -78,7 +84,7 @@ class WhisperEngine:
         torch = self.torch
         model = WhisperForConditionalGeneration.from_pretrained(
             model_id, dtype=torch.float16, attn_implementation="sdpa"
-        ).to("cuda").eval()
+        ).to(self.device).eval()
         return model, WhisperProcessor.from_pretrained(model_id)
 
     # ---- decoding --------------------------------------------------------
@@ -90,11 +96,11 @@ class WhisperEngine:
         feats = proc.feature_extractor(pieces, sampling_rate=SAMPLE_RATE, return_tensors="pt")
         kw: dict = dict(language=self.language, task="transcribe", return_timestamps=True)
         if prompt:
-            kw["prompt_ids"] = torch.tensor(proc.get_prompt_ids(prompt)).to("cuda")
+            kw["prompt_ids"] = torch.tensor(proc.get_prompt_ids(prompt)).to(self.device)
         if temperature:
             kw.update(do_sample=True, temperature=temperature)
         with torch.inference_mode():
-            out = model.generate(feats.input_features.to("cuda", torch.float16), **kw)
+            out = model.generate(feats.input_features.to(self.device, torch.float16), **kw)
         seqs = out.sequences if hasattr(out, "sequences") else out
         res = []
         for seq in seqs:
