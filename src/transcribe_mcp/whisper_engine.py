@@ -101,7 +101,9 @@ class WhisperEngine:
             kw.update(do_sample=True, temperature=temperature)
         with torch.inference_mode():
             out = model.generate(feats.input_features.to(self.device, torch.float16), **kw)
-        seqs = out.sequences if hasattr(out, "sequences") else out
+        seqs = (out.sequences if hasattr(out, "sequences") else out).cpu()
+        if self.device == "mps":  # the MPS driver keeps each batch's peak memory unless told to free it
+            torch.mps.empty_cache()
         res = []
         for seq in seqs:
             d = proc.tokenizer.decode(seq, skip_special_tokens=True, output_offsets=True)

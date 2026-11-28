@@ -148,6 +148,9 @@ the cost of an occasional dropped phrase.
   UVA's Cisco VPN is on, because that VPN accepts IPv6 connections and then drops them. The script's
   node sends its traffic through `scripts/v4proxy.py`, which forces IPv4. Tested with the VPN on. On the first run it prints a sign-in link; open it on any device.
 - **If claude.ai's code execution only allows some domains,** add `mac-transcriber.taila3fd19.ts.net`.
+- **Memory:** the Mac decodes 2 pieces at a time (`WHISPER_BATCH=2`), which peaks at about 10 GB.
+  Larger batches are barely faster and peak far higher (about 25 GB at 8), which makes a 24 GB Mac
+  swap and the transcriber stop answering.
 
 ## Settings (`.env`)
 

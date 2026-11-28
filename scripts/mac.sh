@@ -26,7 +26,7 @@ uv pip install --quiet --python .venv/bin/python --no-deps silero-vad==6.2.3
 # started here stops when this script exits (Ctrl-C, closed terminal, or kill).
 pkill -f "tailscaled --tun=userspace-networking --statedir=$TS_DIR" 2>/dev/null || true
 pkill -f "scripts/v4proxy.py $PROXY_PORT" 2>/dev/null || true
-pkill -f "python -m transcribe_mcp" 2>/dev/null || true
+pkill -f -- "-m transcribe_mcp" 2>/dev/null || true
 sleep 1
 pids=""
 cleanup() { trap - EXIT INT TERM HUP; [ -n "$pids" ] && kill $pids 2>/dev/null; exit 0; }
@@ -54,6 +54,7 @@ set +a
 export DATA_DIR="${DATA_DIR:-$PWD/data}"
 export PUBLIC_BASE_URL="https://$host"   # always this Mac, never the PC
 export HOST="${HOST:-127.0.0.1}"         # only Funnel reaches it, not the local network
+export WHISPER_BATCH="${WHISPER_BATCH:-2}" # Apple GPU memory peaks at ~10 GB with 2, ~25 GB with 8
 export PYTHONUNBUFFERED=1
 
 # caffeinate keeps the Mac awake while the server runs, so a job isn't cut off by sleep.
